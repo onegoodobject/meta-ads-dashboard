@@ -38,6 +38,23 @@ body{background:var(--bg);color:var(--text);min-height:100vh; overflow-y: scroll
 .btn-o:hover{opacity:0.9}
 .btn-o:disabled{opacity:.5;cursor:not-allowed}
 
+/* ── EXPORT DROPDOWN ── */
+.exp-wrap{position:relative;}
+.exp-drop{display:none;position:absolute;top:calc(100% + 8px);right:0;background:#111114;border:1px solid var(--border);border-radius:12px;z-index:400;width:290px;padding:18px;box-shadow:0 24px 48px rgba(0,0,0,0.7);}
+.exp-drop.open{display:block;}
+.exp-lbl{font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:8px;}
+.exp-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:16px;}
+.exp-seg.two{grid-template-columns:1fr 1fr;}
+.exp-opt{background:transparent;border:1px solid var(--border);border-radius:6px;padding:7px 6px;color:var(--muted);font-size:11px;font-weight:600;cursor:pointer;text-align:center;transition:all .15s;}
+.exp-opt:hover{color:var(--text);border-color:rgba(255,255,255,0.2);}
+.exp-opt.sel{background:var(--od);border-color:var(--ob);color:var(--orange);}
+.exp-btns{display:flex;gap:8px;margin-top:4px;}
+.exp-btn-p{flex:1;background:var(--orange);color:#000;border:none;border-radius:6px;padding:9px 10px;font-size:12px;font-weight:700;cursor:pointer;transition:opacity .15s;}
+.exp-btn-p:hover{opacity:0.9;}
+.exp-btn-s{flex:1;background:rgba(255,255,255,0.05);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:9px 10px;font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;}
+.exp-btn-s:hover{background:rgba(255,255,255,0.1);}
+.exp-msg{font-size:11px;color:var(--good);text-align:center;margin-top:10px;min-height:14px;font-weight:500;}
+
 /* ── DATE PICKERS ── */
 .dpicker-row{display:flex;align-items:center;gap:12px;margin-bottom:32px;flex-wrap:wrap}
 .dpicker-row .vs-lbl{font-size:12px;color:var(--muted);font-weight:600}
@@ -173,6 +190,28 @@ tfoot tr td{border-top:1px solid var(--border);color:var(--orange);font-weight:7
         <span class="dot dg"></span> Live Only
       </button>
       <button class="btn-g" id="cmpBtn" onclick="toggleCompare()">⇄ Compare</button>
+      <!-- EXPORT DROPDOWN -->
+      <div class="exp-wrap" id="expWrap">
+        <button class="btn-g" id="expBtn" onclick="toggleExport()">↓ Export</button>
+        <div class="exp-drop" id="expDrop">
+          <div class="exp-lbl">Export Format</div>
+          <div class="exp-seg">
+            <div class="exp-opt sel" data-fmt="md" onclick="setExpFmt('md',this)">AI (.md)</div>
+            <div class="exp-opt" data-fmt="json" onclick="setExpFmt('json',this)">JSON</div>
+            <div class="exp-opt" data-fmt="csv" onclick="setExpFmt('csv',this)">CSV</div>
+          </div>
+          <div class="exp-lbl">Campaign Scope</div>
+          <div class="exp-seg two">
+            <div class="exp-opt sel" data-scope="all" onclick="setExpScope('all',this)">All (Incl. Paused)</div>
+            <div class="exp-opt" data-scope="current" onclick="setExpScope('current',this)">Current View</div>
+          </div>
+          <div class="exp-btns">
+            <button class="exp-btn-s" onclick="runExport('copy')">Copy for AI</button>
+            <button class="exp-btn-p" onclick="runExport('download')">Download</button>
+          </div>
+          <div class="exp-msg" id="expMsg"></div>
+        </div>
+      </div>
       <button class="btn-g" onclick="loadData()"><span id="rfSp" style="display:none" class="sp"></span>Refresh</button>
     </div>
   </div>
@@ -294,10 +333,11 @@ const TOKEN='hidden_in_backend';
 
 let charts={};
 let comparing=false;
-let filterLive=true; 
-let lastSum=null,lastCmpSum=null,lastCamps=[], lastCmpCamps=[], lastAdsByCamp={};
-let campGoalActionMap={}; // Maps campaign_id -> exact Meta action_type optimized by its Ad Sets
-let accountLeadActions=[]; // Exact lead action_types used across active/leads campaigns
+let filterLive=true;
+let expFmt='md', expScope='all';
+let lastSum=null,lastCmpSum=null,lastCamps=[], lastCmpCamps=[], lastAdsByCamp={}, lastTrends=[];
+let campGoalActionMap={};
+let accountLeadActions=[];
 
 const DC=[null, {type:'preset',preset:'today',label:'Today'}, {type:'preset',preset:'yesterday',label:'Yesterday'}];
 const CAL=[null, {y:new Date().getFullYear(),m:new Date().getMonth(),s:null,e:null}, {y:new Date().getFullYear(),m:new Date().getMonth(),s:null,e:null}];
@@ -321,7 +361,6 @@ const OBJ_MAP={
   'VIDEO_VIEWS':'Video Views','LEAD_GENERATION':'Leads','MESSAGES':'Messages','CATALOG_SALES':'Catalog Sales'
 };
 
-// Map standard Meta custom_event_type enums to Insights API action_type strings
 const PIXEL_EVENT_MAP={
   'LEAD':'offsite_conversion.fb_pixel_lead',
   'COMPLETE_REGISTRATION':'offsite_conversion.fb_pixel_complete_registration',
@@ -370,13 +409,16 @@ function toggleCal(n){
   const drop=$(`dDrop${n}`);
   const open=drop.classList.contains('open');
   document.querySelectorAll('.ddrop').forEach(d=>d.classList.remove('open'));
+  $('expDrop').classList.remove('open');
   if(!open){initPresetList(n);drawCal(n);drop.classList.add('open');}
 }
 
 document.addEventListener('click',e=>{
-  if(!document.body.contains(e.target)) return; 
+  if(!document.body.contains(e.target)) return;
   if(!$('dWrap1').contains(e.target)&&!($('dWrap2')&&$('dWrap2').contains(e.target)))
     document.querySelectorAll('.ddrop').forEach(d=>d.classList.remove('open'));
+  if(!$('expWrap').contains(e.target))
+    $('expDrop').classList.remove('open');
 });
 
 function setPreset(n,preset,label){
@@ -405,7 +447,6 @@ function dparam(n){
   } else {
     base=`time_range={"since":"${d.since}","until":"${d.until}"}`;
   }
-  // Force Insights API to use exact Ad Set attribution windows shown in Ads Manager UI
   return `${base}&use_unified_attribution_setting=true`;
 }
 
@@ -470,6 +511,191 @@ function toggleLive(){
   triggerRenders();
 }
 
+// ── EXPORT ENGINE ──
+function toggleExport(){
+  document.querySelectorAll('.ddrop').forEach(d=>d.classList.remove('open'));
+  $('expMsg').textContent='';
+  $('expDrop').classList.toggle('open');
+}
+function setExpFmt(fmt,el){
+  expFmt=fmt;
+  el.parentElement.querySelectorAll('.exp-opt').forEach(o=>o.classList.remove('sel'));
+  el.classList.add('sel');
+}
+function setExpScope(scope,el){
+  expScope=scope;
+  el.parentElement.querySelectorAll('.exp-opt').forEach(o=>o.classList.remove('sel'));
+  el.classList.add('sel');
+}
+
+function buildExportPayload(){
+  const useAll = expScope === 'all';
+  const camps = useAll ? lastCamps : (window.currentAIContext?.camps || []);
+  const adsMap = useAll ? lastAdsByCamp : (window.currentAIContext?.ads || {});
+  const accSum = useAll ? lastSum : (window.currentAIContext?.sum || lastSum);
+
+  const fmtMetrics = (r, obj='') => {
+    const lpDrop = r.linkClicks > 0 ? Number(((r.linkClicks - r.lpv)/r.linkClicks*100).toFixed(2)) : 0;
+    const leadCvr = r.linkClicks > 0 ? Number((r.leads/r.linkClicks*100).toFixed(2)) : 0;
+    const c2c = r.linkClicks > 0 ? Number((r.atc/r.linkClicks*100).toFixed(2)) : 0;
+    const c2p = r.atc > 0 ? Number((r.purch/r.atc*100).toFixed(2)) : 0;
+    return {
+      spend_inr: Number((r.spend||0).toFixed(2)),
+      impressions: Number(r.impressions||0),
+      reach: Number(r.reach||0),
+      frequency: Number((r.frequency||0).toFixed(2)),
+      link_clicks: Number(r.linkClicks||0),
+      ctr_link_pct: Number((r.ctr||0).toFixed(2)),
+      cpc_link_inr: Number((r.cpc||0).toFixed(2)),
+      cpm_inr: Number((r.cpm||0).toFixed(2)),
+      lp_views: Number(r.lpv||0),
+      lp_dropoff_pct: lpDrop,
+      add_to_cart: Number(r.atc||0),
+      checkouts: Number(r.chk||0),
+      purchases: Number(r.purch||0),
+      queries_leads: Number(r.leads||0),
+      cost_per_result_inr: r.cpr ? Number(r.cpr.toFixed(2)) : null,
+      lead_cvr_pct: leadCvr,
+      click_to_cart_pct: c2c,
+      cart_to_purchase_pct: c2p
+    };
+  };
+
+  return {
+    meta: {
+      account: 'One Good Object',
+      account_id: ACCOUNT,
+      exported_at: new Date().toLocaleString('en-IN'),
+      date_range: DC[1].label,
+      compare_range: comparing ? DC[2].label : null,
+      scope: useAll ? 'All Campaigns & Ads (Including Paused)' : (filterLive ? 'Live Only' : 'Show All'),
+      currency: 'INR',
+      notes: 'CTR and CPC are strictly calculated from Link Clicks. Queries/Leads strictly match each campaign Ad Set optimization event.'
+    },
+    account_overview: fmtMetrics(accSum),
+    compare_overview: (comparing && lastCmpSum) ? fmtMetrics(lastCmpSum) : null,
+    daily_trends: (lastTrends||[]).map(t => ({
+      date: t.date_start,
+      ...fmtMetrics(t)
+    })),
+    campaigns: camps.map(c => ({
+      campaign_id: c.campaign_id,
+      campaign_name: c.campaign_name,
+      status: c.status,
+      objective: c.objLabel,
+      metrics: fmtMetrics(c, c.objLabel),
+      ads: (adsMap[c.campaign_id]||[]).map(a => ({
+        ad_id: a.ad_id,
+        ad_name: a.ad_name,
+        status: a.status,
+        metrics: fmtMetrics(a, c.objLabel)
+      }))
+    }))
+  };
+}
+
+function toMarkdown(p){
+  let md = `# Meta Ads Performance Export — ${p.meta.account}\n`;
+  md += `- **Date Range:** ${p.meta.date_range}${p.meta.compare_range ? ` (vs ${p.meta.compare_range})` : ''}\n`;
+  md += `- **Scope:** ${p.meta.scope}\n`;
+  md += `- **Exported At:** ${p.meta.exported_at}\n`;
+  md += `- **Calculation Note:** ${p.meta.notes}\n\n`;
+
+  const a = p.account_overview;
+  md += `## 1. Account Overview\n`;
+  md += `| Spend ₹ | Impressions | Reach | Freq | Link Clicks | CTR% | CPC ₹ | CPM ₹ | LP Views | ATC | Checkouts | Purchases | Queries/Leads |\n`;
+  md += `|---|---|---|---|---|---|---|---|---|---|---|---|---|\n`;
+  md += `| ${a.spend_inr} | ${a.impressions} | ${a.reach} | ${a.frequency} | ${a.link_clicks} | ${a.ctr_link_pct}% | ${a.cpc_link_inr} | ${a.cpm_inr} | ${a.lp_views} | ${a.add_to_cart} | ${a.checkouts} | ${a.purchases} | ${a.queries_leads} |\n\n`;
+
+  if(p.compare_overview){
+    const c = p.compare_overview;
+    md += `### Comparison Period (${p.meta.compare_range})\n`;
+    md += `| Spend ₹ | Impressions | Reach | Freq | Link Clicks | CTR% | CPC ₹ | CPM ₹ | LP Views | Purchases | Queries/Leads |\n`;
+    md += `|---|---|---|---|---|---|---|---|---|---|---|\n`;
+    md += `| ${c.spend_inr} | ${c.impressions} | ${c.reach} | ${c.frequency} | ${c.link_clicks} | ${c.ctr_link_pct}% | ${c.cpc_link_inr} | ${c.cpm_inr} | ${c.lp_views} | ${c.purchases} | ${c.queries_leads} |\n\n`;
+  }
+
+  if(p.daily_trends.length){
+    md += `## 2. Daily Performance Trend (To Track Impact of Changes Over Time)\n`;
+    md += `| Date | Spend ₹ | Impressions | Link Clicks | CTR% | CPC ₹ | CPM ₹ | LP Views | ATC | Purchases | Queries/Leads |\n`;
+    md += `|---|---|---|---|---|---|---|---|---|---|---|\n`;
+    p.daily_trends.forEach(d=>{
+      md += `| ${d.date} | ${d.spend_inr} | ${d.impressions} | ${d.link_clicks} | ${d.ctr_link_pct}% | ${d.cpc_link_inr} | ${d.cpm_inr} | ${d.lp_views} | ${d.add_to_cart} | ${d.purchases} | ${d.queries_leads} |\n`;
+    });
+    md += `\n`;
+  }
+
+  md += `## 3. Segregated Campaigns & Ads Breakdown\n`;
+  p.campaigns.forEach((c, idx) => {
+    const m = c.metrics;
+    md += `### Campaign ${idx+1}: ${c.campaign_name}\n`;
+    md += `- **Status:** ${c.status} | **Objective:** ${c.objective} | **Spend:** ₹${m.spend_inr} | **Cost/Result:** ${m.cost_per_result_inr ? '₹'+m.cost_per_result_inr : '—'}\n`;
+    md += `- **Traffic:** ${m.impressions} Impr · ${m.reach} Reach · ${m.frequency} Freq · ${m.link_clicks} Link Clicks · ${m.ctr_link_pct}% CTR · ₹${m.cpc_link_inr} CPC · ₹${m.cpm_inr} CPM\n`;
+    md += `- **Funnel:** ${m.lp_views} LP Views (${m.lp_dropoff_pct}% drop-off) · ${m.add_to_cart} ATC · ${m.checkouts} Checkouts · ${m.purchases} Purchases · ${m.queries_leads} Queries/Leads (${m.lead_cvr_pct}% Lead CVR)\n`;
+    if(c.ads.length){
+      md += `\n**Ads inside "${c.campaign_name}":**\n`;
+      md += `| Ad Name | Status | Spend ₹ | Impr | Freq | Link Clicks | CTR% | CPC ₹ | CPM ₹ | LP Views | Purchases | Queries/Leads | Cost/Res ₹ |\n`;
+      md += `|---|---|---|---|---|---|---|---|---|---|---|---|---|\n`;
+      c.ads.forEach(ad => {
+        const am = ad.metrics;
+        md += `| ${ad.ad_name.replace(/\|/g,'/')} | ${ad.status} | ${am.spend_inr} | ${am.impressions} | ${am.frequency} | ${am.link_clicks} | ${am.ctr_link_pct}% | ${am.cpc_link_inr} | ${am.cpm_inr} | ${am.lp_views} | ${am.purchases} | ${am.queries_leads} | ${am.cost_per_result_inr || '—'} |\n`;
+      });
+    }
+    md += `\n`;
+  });
+  return md;
+}
+
+function toCSV(p){
+  const esc = v => `"${String(v==null?'':v).replace(/"/g,'""')}"`;
+  const headers = ['Level','Date/Period','Campaign','Ad','Status','Objective','Spend_INR','Impressions','Reach','Frequency','Link_Clicks','CTR_Pct','CPC_INR','CPM_INR','LP_Views','Add_To_Cart','Checkouts','Purchases','Queries_Leads','Cost_Per_Result_INR'];
+  const rows = [headers.join(',')];
+  const pushRow = (lvl, period, camp, ad, stat, obj, m) => {
+    rows.push([lvl,period,camp,ad,stat,obj,m.spend_inr,m.impressions,m.reach,m.frequency,m.link_clicks,m.ctr_link_pct,m.cpc_link_inr,m.cpm_inr,m.lp_views,m.add_to_cart,m.checkouts,m.purchases,m.queries_leads,m.cost_per_result_inr??''].map(esc).join(','));
+  };
+  pushRow('ACCOUNT', p.meta.date_range, 'ALL', '', p.meta.scope, 'Account', p.account_overview);
+  p.campaigns.forEach(c => {
+    pushRow('CAMPAIGN', p.meta.date_range, c.campaign_name, '', c.status, c.objective, c.metrics);
+    c.ads.forEach(ad => {
+      pushRow('AD', p.meta.date_range, c.campaign_name, ad.ad_name, ad.status, c.objective, ad.metrics);
+    });
+  });
+  p.daily_trends.forEach(d => {
+    pushRow('DAILY_TREND', d.date, 'ACCOUNT_DAILY', '', '', '', d);
+  });
+  return rows.join('\n');
+}
+
+async function runExport(mode){
+  if(!lastSum){ $('expMsg').textContent='Load data first'; return; }
+  const payload = buildExportPayload();
+  let content='', mime='text/plain', ext=expFmt;
+  if(expFmt==='md'){ content = toMarkdown(payload); mime='text/markdown;charset=utf-8'; }
+  else if(expFmt==='json'){ content = JSON.stringify(payload, null, 2); mime='application/json;charset=utf-8'; }
+  else { content = toCSV(payload); mime='text/csv;charset=utf-8'; }
+
+  if(mode==='copy'){
+    try {
+      await navigator.clipboard.writeText(content);
+      $('expMsg').textContent = `✓ Copied ${expFmt.toUpperCase()} for AI!`;
+    } catch {
+      $('expMsg').textContent = 'Copy blocked — use Download.';
+    }
+  } else {
+    const safeDate = DC[1].label.replace(/[^a-zA-Z0-9_-]/g,'_');
+    const blob = new Blob([content], {type: mime});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `OGO_MetaAds_${safeDate}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    $('expMsg').textContent = `✓ Downloaded .${ext} file!`;
+  }
+}
+
 async function apiFetch(url) {
   const r = await fetch('/api/meta', {
     method: 'POST',
@@ -493,7 +719,6 @@ const ga=(actions,types)=>{
 
 const emptyRow = () => ({ spend:0, impressions:0, reach:0, frequency:0, linkClicks:0, ctr:0, cpc:0, cpm:0, lpv:0, atc:0, chk:0, purch:0, pmt:0, leads:0 });
 
-// Strict conversion parser: locks onto the exact campaign optimization goal with ZERO fallback when 0
 function parseR(row, campaignId=null){
   if(!row) return emptyRow();
   const a=row.actions||[];
@@ -507,10 +732,8 @@ function parseR(row, campaignId=null){
   let leads = 0;
   const targetGoal = campaignId ? campGoalActionMap[campaignId] : null;
   if (targetGoal) {
-    // Strictly read ONLY the exact conversion event configured on this campaign's Ad Set
     leads = ga(a, Array.isArray(targetGoal) ? targetGoal : [targetGoal]);
   } else if (accountLeadActions.length > 0) {
-    // For account-level / daily trend rows, read ONLY the exact lead events used by Leads campaigns
     leads = ga(a, accountLeadActions);
   } else {
     leads = ga(a, ['offsite_conversion.fb_pixel_lead', 'lead']);
@@ -543,7 +766,6 @@ async function loadData(){
     let campMeta={};
     (objRes.data||[]).forEach(c=>{ campMeta[c.id]={ name: c.name, obj: OBJ_MAP[c.objective]||c.objective||'—', status: c.effective_status }; });
 
-    // Discover the EXACT conversion action_type each Leads campaign optimizes for in Ads Manager
     campGoalActionMap={};
     let leadActionSet = new Set();
     (adsetRes.data||[]).forEach(as => {
@@ -560,7 +782,6 @@ async function loadData(){
         mapped = ['onsite_conversion.lead_grouped', 'leadgen_grouped', 'lead'];
       }
       if (mapped && cObj === 'Leads') {
-        // Prefer ACTIVE ad set goal if multiple ad sets exist
         if (!campGoalActionMap[as.campaign_id] || as.effective_status === 'ACTIVE') {
           campGoalActionMap[as.campaign_id] = mapped;
         }
@@ -568,9 +789,6 @@ async function loadData(){
       }
     });
     accountLeadActions = Array.from(leadActionSet);
-
-    let adMeta={};
-    (adStatusRes.data||[]).forEach(a=>{ adMeta[a.id]={ name: a.name, cId: a.campaign_id, status: a.effective_status }; });
 
     const[sRes,cRes,aRes,tRes]=await Promise.all([
       apiFetch(`${BASE}/${acc}/insights?fields=${fields}&${dp}`), 
@@ -616,7 +834,6 @@ async function loadData(){
     });
     lastCamps.sort((a,b) => b.spend - a.spend || (a.status === 'ACTIVE' ? -1 : 1));
 
-    // Recompute Account Summary leads from exact campaign-level leads so Account & Campaign views always match
     lastSum.leads = sumA(lastCamps, 'leads');
 
     lastAdsByCamp = {};
@@ -636,6 +853,8 @@ async function loadData(){
         if(!lastAdsByCamp[masterA.campaign_id]) lastAdsByCamp[masterA.campaign_id] = [];
         lastAdsByCamp[masterA.campaign_id].push({ ad_id: masterA.id, ad_name: masterA.name, ...adData, status: adStat, results: adRes, cpr: adCpr });
     });
+
+    lastTrends = (tRes.data||[]).map(r => parseR(r));
 
     triggerRenders();
     renderCharts(tRes.data||[]);
